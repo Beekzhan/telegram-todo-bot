@@ -210,5 +210,4 @@ def update_task_db(task_id, chat_id, text):
     conn.commit()
 
 
-
 bot.polling()
