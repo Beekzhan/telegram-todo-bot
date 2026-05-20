@@ -17,7 +17,8 @@ bot.set_my_commands([
     BotCommand("divide", "Деление чисел"),
     BotCommand("sub", "Вычитание чисел"),
     BotCommand("add_task", "Добавить задачу"),
-    BotCommand("list_task", "Вывести все задачи")
+    BotCommand("list_task", "Вывести все задачи"),
+    BotCommand("del_task", "Удалить задачу по номеру")
 ])
 
 conn = sqlite3.connect("tasks.db", check_same_thread=False)
@@ -31,6 +32,7 @@ CREATE TABLE IF NOT EXISTS tasks (
 )
 """)
 conn.commit()
+
 
 @bot.message_handler(commands=['start'])
 def start(message):
@@ -69,6 +71,7 @@ def divide(message):
         res /= num
     bot.send_message(message.chat.id, res)
 
+
 @bot.message_handler(commands=['sub'])
 def sub(message):
     numbers, error = parse(message.text)
@@ -80,23 +83,26 @@ def sub(message):
         res -= num
     bot.send_message(message.chat.id, res)
 
+
 def parse(parts):
     lines = parts.split()
     nums = []
     if len(lines) < 3:
-        return (None, "Вы ввели недостаточное кол-во чисел.")
+        return None, "Вы ввели недостаточное кол-во чисел."
     for i in lines[1:]:
         try:
             num = int(i)
             nums.append(num)
         except:
-            return (None, "Вы ввели не число.")
-    return (nums, None)
+            return None, "Вы ввели не число."
+    return nums, None
 
 
 # отсюда начинаю часть To-Do
 
 task_dict = {}
+
+
 @bot.message_handler(commands=['add_task'])
 def add_task(message):
     taskfromchat, error = parse_task(message.text)
@@ -106,19 +112,6 @@ def add_task(message):
     add_task_db(message.chat.id, taskfromchat)
     bot.send_message(message.chat.id, "Добавил задачу✅")
 
-
-
-
-# def add_task(message):
-#     taskfromchat, error = parse_task(message.text)
-#     if error:
-#         bot.send_message(message.chat.id, error)
-#         return
-#     if message.chat.id not in task_dict:
-#         task_dict[message.chat.id] = []
-#
-#     task_dict[message.chat.id].append(taskfromchat)
-#     bot.send_message(message.chat.id, "Добавил задачу✅")
 
 @bot.message_handler(commands=['list_task'])
 def list_task(message):
@@ -140,31 +133,58 @@ def list_task(message):
 
 @bot.message_handler(commands=['del_task'])
 def del_task(message):
-    cursor.execute(
-        "DELETE FROM tasks WHERE id = ?"
-    )
+    task_id, error = parse_one_num(message.text)
+    if error:
+        bot.send_message(message.chat.id, error)
+        return
+    del_task_db(task_id, message.chat.id)
+    bot.send_message(message.chat.id, "Удалил задачу✅")
 
 
+@bot.message_handler(commands=['upd_task'])
+def upd_task(message):
+    task_id, error = parse_one_num(message.text)
+    if error:
+        bot.send_message(message.chat.id, error)
+        return
+    msg = bot.send_message(message.chat.id, "Введите новый текст задачи")
+    bot.register_next_step_handler(msg,
+                                   lambda message: next_task(message, task_id))
 
 
+def next_task(message, task_id):
+    text, error = parse_task(message.text, skip_command=False)
+    if error:
+        bot.send_message(message.chat.id, error)
+        return
+    update_task_db(task_id, message.chat.id, text)
+    bot.send_message(message.chat.id, "Изменили задачу. Список задач:")
+    list_task(message)
 
-# def list_task(message):
-#     if message.chat.id not in task_dict:
-#         bot.send_message(message.chat.id, "Вы еще не добавили задачи, добавьте задачи с помощью команды add_task")
-#         return
-#     text_task = ""
-#     for i, task in enumerate(task_dict[message.chat.id], start=1):
-#         text_task += f"{i}. {task}\n"
-#
-#
-#     bot.send_message(message.chat.id, text_task)
 
-def parse_task(text):
+def parse_task(text, skip_command=True):
     lines = text.split()
-    if len(lines) < 2:
-        return None, "Вы ввели только команду, напишите задачу."
-    only_task = " ".join(lines[1:])
-    return only_task, None
+    if skip_command:
+        if len(lines) < 2:
+            return None, "Вы ввели только команду, напишите задачу"
+        lines = lines[1:]
+
+    return " ".join(lines), None
+
+
+def parse_one_num(line):
+    lines = line.split()
+    if len(lines) == 1:
+        return None, "Вы ввели только команду"
+    elif len(lines) == 2:
+        try:
+            num = int(lines[1])
+            return num, None
+        except:
+            return None, "Вы ввели не число"
+    else:
+        return None, "Вы ввели несколько значений. Пожалуйста введите только одно число"
+
 
 def add_task_db(chat_id, text):
     cursor.execute(
@@ -173,9 +193,22 @@ def add_task_db(chat_id, text):
     )
     conn.commit()
 
+
+def del_task_db(task_id, chat_id):
+    cursor.execute(
+        "DELETE FROM tasks WHERE id = ? AND chat_id = ?",
+        (task_id, chat_id)
+    )
+    conn.commit()
+
+
+def update_task_db(task_id, chat_id, text):
+    cursor.execute(
+        "UPDATE tasks SET text = ? WHERE id = ? AND chat_id = ?",
+        (text, task_id, chat_id)
+    )
+    conn.commit()
+
+
+
 bot.polling()
-
-
-# так лучше буду писать мысли, а то запутаюсь
-# мне нужно сохранять в словарь, так чтобы каждый раз по ключу добавлялись новые таски,
-# но только в массив который находится в словаре. и как мне это сделать? Нужно тогда сейчас проверить сначала наличие ключа
